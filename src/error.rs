@@ -20,6 +20,8 @@ pub(crate) enum TVResult {
     TransactionSendClosed = -10,
     TransactionDataTooLarge = -11,
     Sign = -12,
+    TransactionQueueFull = -13,
+    TransactionStalled = -14,
 }
 
 impl TVResult {
@@ -45,6 +47,8 @@ impl TVResult {
             Self::TransactionSendClosed => Err(Error::TransactionSendClosed),
             Self::TransactionDataTooLarge => Err(Error::TransactionDataTooLarge),
             Self::Sign => Err(Error::Sign),
+            Self::TransactionQueueFull => Err(Error::TransactionQueueFull),
+            Self::TransactionStalled => Err(Error::TransactionStalled),
         }
     }
 
@@ -92,6 +96,14 @@ pub enum Error {
 
     /// Failed to sign a message with the node's secret key.
     Sign,
+
+    /// The transaction queue is full. The session is finalizing, so a later attempt can succeed.
+    TransactionQueueFull,
+
+    /// This node is stalled: it hears from fewer voters than a quorum needs. Either the
+    /// transaction queue is full and will not drain until the session has a quorum again, or a
+    /// no-quorum transaction lifetime is set and the transaction could be dropped unsent.
+    TransactionStalled,
 }
 
 impl StdError for Error {
@@ -113,6 +125,10 @@ impl StdError for Error {
                 "The transaction data exceeds the maximum allowed size (512 MiB)."
             }
             Self::Sign => "Failed to sign a message with the node's secret key.",
+            Self::TransactionQueueFull => "The transaction queue is full.",
+            Self::TransactionStalled => {
+                "This node is stalled: it hears from fewer voters than a quorum needs."
+            }
         }
     }
 }

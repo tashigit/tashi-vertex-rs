@@ -11,7 +11,21 @@ use crate::options::TVOptions;
 use crate::peers::TVPeers;
 use crate::ptr::Pointer;
 use crate::socket::TVSocket;
+use crate::transaction::TrySendError;
 use crate::{Context, KeyPublic, KeySecret, Options, PeerCapabilities, Peers, Socket, Transaction};
+
+/// Whether a node can currently finalize, as it sees it. See [`Engine::stall_state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StallState {
+    /// Nothing has finalized for the time set with
+    /// [`Options::set_stall_after_ms`](crate::Options::set_stall_after_ms) and
+    /// `reachable < needed`.
+    pub stalled: bool,
+    /// Voters heard from in the last 5 s, this node included when it votes.
+    pub reachable: u32,
+    /// Voters a quorum needs. Zero until the node has an address book.
+    pub needed: u32,
+}
 
 /// Handle for the Tashi Vertex (TV) engine.
 pub struct Engine {
@@ -65,6 +79,47 @@ impl Engine {
     /// Sends a transaction to the network.
     pub fn send_transaction(&self, transaction: Transaction) -> crate::Result<()> {
         transaction.send(self)
+    }
+
+    /// Sends a transaction without waiting for room in the engine's queue.
+    ///
+    /// On an error the transaction comes back in the [`TrySendError`], so it can be sent again
+    /// later. The error is [`Error::TransactionQueueFull`](crate::Error::TransactionQueueFull)
+    /// when the queue is full while the session is finalizing, and
+    /// [`Error::TransactionStalled`](crate::Error::TransactionStalled) when this node is
+    /// stalled and the queue is full or a no-quorum transaction lifetime is set.
+    /// [`Engine::send_transaction`] reports neither: it queues the transaction in memory until
+    /// there is room.
+    pub fn try_send_transaction(&self, transaction: Transaction) -> Result<(), TrySendError> {
+        transaction.try_send(self)
+    }
+
+    /// Whether this node is stalled, and the voter counts behind that.
+    ///
+    /// Does not block. The state is refreshed about once a second, and at once when the node
+    /// becomes stalled or recovers. Both conditions are local to the node, so two nodes on the
+    /// same side of a split can report slightly different counts for a moment.
+    pub fn stall_state(&self) -> crate::Result<StallState> {
+        let mut state = StallState::default();
+        unsafe {
+            tv_engine_get_stall_state(
+                self.handle.as_ptr(),
+                &mut state.stalled,
+                &mut state.reachable,
+                &mut state.needed,
+            )
+        }
+        .ok()?;
+        Ok(state)
+    }
+
+    /// How many application transactions this node has dropped since it started because they
+    /// outlived the no-quorum transaction lifetime while it was stalled. Refreshed about once
+    /// a second.
+    pub fn expired_transactions(&self) -> crate::Result<u64> {
+        let mut count = 0u64;
+        unsafe { tv_engine_get_expired_transactions(self.handle.as_ptr(), &mut count) }.ok()?;
+        Ok(count)
     }
 
     /// Returns the public keys of the current active voting creators
@@ -173,6 +228,15 @@ unsafe extern "C" {
     ) -> TVResult;
 
     fn tv_engine_stop(engine: *const TVEngine) -> TVResult;
+
+    fn tv_engine_get_stall_state(
+        engine: *const TVEngine,
+        stalled: *mut bool,
+        reachable: *mut u32,
+        needed: *mut u32,
+    ) -> TVResult;
+
+    fn tv_engine_get_expired_transactions(engine: *const TVEngine, count: *mut u64) -> TVResult;
 }
 
 /// Application state sharing (engine `tv_engine_report_state` / `tv_engine_request_state`).

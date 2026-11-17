@@ -407,7 +407,12 @@ impl Options {
         let mut required: usize = 0;
 
         unsafe {
-            tv_options_get_storage_path(self.handle.as_ptr(), std::ptr::null_mut(), 0, &mut required)
+            tv_options_get_storage_path(
+                self.handle.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                &mut required,
+            )
         }
         .ok()?;
 
@@ -635,6 +640,23 @@ impl Options {
             .assert_ok();
     }
 
+    /// How long in milliseconds nothing may finalize before this node reports a stall, given
+    /// that it also hears from fewer voters than a quorum needs. `None` (or `Some(0)`) uses the
+    /// default of 3000. A voter counts as heard from for 5 s after its last event, so a sudden
+    /// loss is reported about 5 s later whatever this is set to. Read the state with
+    /// [`Engine::stall_state`](crate::Engine::stall_state).
+    pub fn set_stall_after_ms(&mut self, millis: Option<u64>) {
+        let millis = millis.map_or(-1, |m| m.min(i64::MAX as u64) as i64);
+        unsafe { tv_options_set_stall_after_ms(self.handle.as_ptr(), millis) }.assert_ok();
+    }
+
+    /// How long in milliseconds nothing may finalize before a stall is reported.
+    pub fn get_stall_after_ms(&self) -> u64 {
+        let mut out = 0u64;
+        unsafe { tv_options_get_stall_after_ms(self.handle.as_ptr(), &mut out) }.assert_ok();
+        out
+    }
+
     /// Longest wait in milliseconds between dials to an unreachable peer. Defaults to 30000.
     pub fn set_max_connect_backoff_ms(&mut self, millis: u64) {
         unsafe { tv_options_set_max_connect_backoff_ms(self.handle.as_ptr(), millis) }.assert_ok();
@@ -659,8 +681,7 @@ impl Options {
     /// The quiet-source relay delay in milliseconds, if any.
     pub fn get_quiet_source_relay_ms(&self) -> Option<u64> {
         let mut out = -1i64;
-        unsafe { tv_options_get_quiet_source_relay_ms(self.handle.as_ptr(), &mut out) }
-            .assert_ok();
+        unsafe { tv_options_get_quiet_source_relay_ms(self.handle.as_ptr(), &mut out) }.assert_ok();
         (out >= 0).then_some(out as u64)
     }
 
@@ -694,8 +715,10 @@ unsafe extern "C" {
         millis: *mut i64,
     ) -> TVResult;
     fn tv_options_set_quiet_source_relay_ms(options: *mut TVOptions, millis: i64) -> TVResult;
-    fn tv_options_get_quiet_source_relay_ms(options: *const TVOptions, millis: *mut i64)
-    -> TVResult;
+    fn tv_options_get_quiet_source_relay_ms(
+        options: *const TVOptions,
+        millis: *mut i64,
+    ) -> TVResult;
     fn tv_options_set_no_quorum_transaction_ttl_ms(
         options: *mut TVOptions,
         millis: i64,
@@ -704,7 +727,11 @@ unsafe extern "C" {
         options: *const TVOptions,
         millis: *mut i64,
     ) -> TVResult;
+    fn tv_options_set_stall_after_ms(options: *mut TVOptions, millis: i64) -> TVResult;
+    fn tv_options_get_stall_after_ms(options: *const TVOptions, millis: *mut u64) -> TVResult;
     fn tv_options_set_max_connect_backoff_ms(options: *mut TVOptions, millis: u64) -> TVResult;
-    fn tv_options_get_max_connect_backoff_ms(options: *const TVOptions, millis: *mut u64)
-    -> TVResult;
+    fn tv_options_get_max_connect_backoff_ms(
+        options: *const TVOptions,
+        millis: *mut u64,
+    ) -> TVResult;
 }
