@@ -100,7 +100,7 @@ pub enum Error {
     /// The transaction queue is full. The session is finalizing, so a later attempt can succeed.
     TransactionQueueFull,
 
-    /// This node is stalled: it hears from fewer voters than a quorum needs. Either the
+    /// This node is stalled: it hears from fewer creators than a quorum needs. Either the
     /// transaction queue is full and will not drain until the session has a quorum again, or a
     /// no-quorum transaction lifetime is set and the transaction could be dropped unsent.
     TransactionStalled,
@@ -127,7 +127,7 @@ impl StdError for Error {
             Self::Sign => "Failed to sign a message with the node's secret key.",
             Self::TransactionQueueFull => "The transaction queue is full.",
             Self::TransactionStalled => {
-                "This node is stalled: it hears from fewer voters than a quorum needs."
+                "This node is stalled: it hears from fewer creators than a quorum needs."
             }
         }
     }

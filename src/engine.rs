@@ -21,9 +21,9 @@ pub struct StallState {
     /// [`Options::set_stall_after_ms`](crate::Options::set_stall_after_ms) and
     /// `reachable < needed`.
     pub stalled: bool,
-    /// Voters heard from in the last 5 s, this node included when it votes.
+    /// Creators heard from in the last 5 s, this node included.
     pub reachable: u32,
-    /// Voters a quorum needs. Zero until the node has an address book.
+    /// Creators a quorum needs: more than two thirds of the creators in the graph.
     pub needed: u32,
 }
 
@@ -94,7 +94,7 @@ impl Engine {
         transaction.try_send(self)
     }
 
-    /// Whether this node is stalled, and the voter counts behind that.
+    /// Whether this node is stalled, and the creator counts behind that.
     ///
     /// Does not block. The state is refreshed about once a second, and at once when the node
     /// becomes stalled or recovers. Both conditions are local to the node, so two nodes on the

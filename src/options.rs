@@ -641,8 +641,8 @@ impl Options {
     }
 
     /// How long in milliseconds nothing may finalize before this node reports a stall, given
-    /// that it also hears from fewer voters than a quorum needs. `None` (or `Some(0)`) uses the
-    /// default of 3000. A voter counts as heard from for 5 s after its last event, so a sudden
+    /// that it also hears from fewer creators than a quorum needs. `None` (or `Some(0)`) uses the
+    /// default of 3000. A creator counts as heard from for 5 s after its last event, so a sudden
     /// loss is reported about 5 s later whatever this is set to. Read the state with
     /// [`Engine::stall_state`](crate::Engine::stall_state).
     pub fn set_stall_after_ms(&mut self, millis: Option<u64>) {
