@@ -4,6 +4,21 @@ use std::process::Command;
 use copy_to_output::copy_to_output_path;
 
 fn main() -> anyhow::Result<()> {
+    // Rerun when the docs.rs switch, the local-build switches or a CMake input change.
+    // Naming any input turns off Cargo's rerun-on-any-package-file default, so all of
+    // them are listed here.
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    println!("cargo:rerun-if-env-changed=TASHI_VERTEX_LOCAL_BUILD");
+    println!("cargo:rerun-if-env-changed=TASHI_VERTEX_LOCAL_DIR");
+    println!("cargo:rerun-if-changed=CMakeLists.txt");
+    println!("cargo:rerun-if-changed=build.rs");
+
+    // docs.rs builds without network access, so the CMake download below fails there.
+    // Rendering the docs needs no engine library, so skip the download and linking.
+    if env::var_os("DOCS_RS").is_some() {
+        return Ok(());
+    }
+
     // Build the CMake project located in the current directory
     // This will fetch the pre-built libraries as specified in the CMakeLists.txt
     // and link them to the Rust project.
