@@ -18,7 +18,8 @@
 //! Each start of a lane picks a random boot id, and the sequence number counts up from 1 within
 //! it, so nothing depends on the sender's clock. After a restart, the new boot is heard once the
 //! previous boot has been quiet for 3 seconds, by the receiver's monotonic clock. Replayed
-//! messages from old boots are rejected while the sender is live. A lane that has just started
+//! messages from old boots are rejected while the sender is live, that is while it sends at least
+//! once every 3 seconds, so send more often than that. A lane that has just started
 //! accepts the first valid message from each sender, which can be a recorded one, and so does a
 //! lane whose sender has been silent for 3 seconds. If a stale value matters, check
 //! [`FastMessage::sent_ms`].
