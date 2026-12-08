@@ -109,7 +109,7 @@ impl FastLane {
     /// Signs `data` and sends it to every other node.
     ///
     /// At most [`FAST_LANE_MAX_PAYLOAD`] bytes. Delivery is not confirmed; a message that is lost
-    /// is replaced by the next one.
+    /// is replaced by the next one. Returns [`Error::Sign`] if the message could not be signed.
     pub fn send(&self, data: &[u8]) -> crate::Result<()> {
         unsafe { tv_fast_lane_send(self.handle.as_ptr(), data.as_ptr(), data.len()) }.ok()
     }

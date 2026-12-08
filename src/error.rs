@@ -19,6 +19,7 @@ pub(crate) enum TVResult {
     MessageReceive = -9,
     TransactionSendClosed = -10,
     TransactionDataTooLarge = -11,
+    Sign = -12,
 }
 
 impl TVResult {
@@ -43,6 +44,7 @@ impl TVResult {
             Self::MessageReceive => Err(Error::MessageReceive),
             Self::TransactionSendClosed => Err(Error::TransactionSendClosed),
             Self::TransactionDataTooLarge => Err(Error::TransactionDataTooLarge),
+            Self::Sign => Err(Error::Sign),
         }
     }
 
@@ -87,6 +89,9 @@ pub enum Error {
 
     /// The transaction data exceeds the maximum allowed size (512 MiB).
     TransactionDataTooLarge,
+
+    /// Failed to sign a message with the node's secret key.
+    Sign,
 }
 
 impl StdError for Error {
@@ -107,6 +112,7 @@ impl StdError for Error {
             Self::TransactionDataTooLarge => {
                 "The transaction data exceeds the maximum allowed size (512 MiB)."
             }
+            Self::Sign => "Failed to sign a message with the node's secret key.",
         }
     }
 }
