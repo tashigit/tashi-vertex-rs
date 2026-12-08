@@ -6,17 +6,31 @@
 //! sender's public key and keeps only the newest message from each sender. Messages are not
 //! retransmitted, stored or ordered between senders.
 //!
+//! Received messages are queued in the lane from the moment it starts until they are read, with
+//! only the newest one kept per sender: a newer message from a sender replaces the one waiting
+//! from it, so memory is bounded by the number of nodes.
+//!
 //! Each node's lane listens on its own port from the address book plus a fixed offset, and sends
 //! to every other node's address with the same offset added. Every node must use the same offset.
+//! The address book is read once, when the lane starts: nodes that join later are not sent to and
+//! their messages are dropped.
+//!
+//! Each start of a lane picks a random boot id, and the sequence number counts up from 1 within
+//! it, so a node whose clock steps back is heard as soon as its lane starts. A copy of a message
+//! from a boot the receiver has seen is dropped. A message from a boot the receiver has not seen
+//! is accepted, so a recorded message replayed to a lane that has just started can be accepted
+//! once. If a stale value matters, check [`FastMessage::sent_ms`].
 
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
-use std::future::Future;
 use std::mem::MaybeUninit;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use std::task;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::error::TVResult;
+use tokio::sync::Notify;
+
+use crate::error::{Error, TVResult};
+use crate::key_public::KEY_PUBLIC_DER_LENGTH;
 use crate::ptr::Pointer;
 use crate::{Context, KeyPublic, KeySecret, Peers};
 
@@ -27,7 +41,10 @@ type TVFastLane = c_void;
 
 /// A fast lane for this node. Dropping it stops the lane.
 pub struct FastLane {
+    // Dropped first: freeing the lane ends the subscription, which then releases its reference
+    // to the inbox.
     handle: Pointer<TVFastLane>,
+    inbox: Arc<Inbox>,
 }
 
 /// One status message received on the fast lane.
@@ -35,10 +52,10 @@ pub struct FastLane {
 pub struct FastMessage {
     /// The sender's public key, as listed in the address book.
     pub sender: KeyPublic,
-    /// The sender's sequence number; a higher number is newer.
+    /// The sender's sequence number. It counts up from 1 each time the sender starts its lane.
     pub seq: u64,
     /// When the sender sent the message, in milliseconds since the Unix epoch, by the sender's
-    /// clock.
+    /// clock. 0 if that clock was set before 1970.
     pub sent_ms: u64,
     /// The payload.
     pub data: Vec<u8>,
@@ -49,7 +66,9 @@ impl FastLane {
     ///
     /// `peers` is the address book the engine is started with and must contain this node. It is
     /// only read, so it can still be passed to [`crate::Engine::start`] afterwards. `port_offset`
-    /// is added to each node's port to get its fast lane port, for example 1000.
+    /// is added to each node's port to get its fast lane port, for example 1000. It must be larger
+    /// than the range of Vertex ports used on any one host, so that no node's lane port is another
+    /// node's Vertex port.
     pub fn start(
         context: &Context,
         secret: &KeySecret,
@@ -70,9 +89,21 @@ impl FastLane {
         .ok()?;
 
         // SAFE: tv_fast_lane_start returns ok only if the handle is initialized
-        Ok(Self {
-            handle: unsafe { handle.assume_init() },
-        })
+        let handle = unsafe { handle.assume_init() };
+
+        // The subscription owns one reference to the inbox and releases it in its last call,
+        // after the lane is freed.
+        let inbox = Arc::new(Inbox::default());
+        let user_data = Arc::into_raw(inbox.clone()) as *mut c_void;
+
+        let res = unsafe { tv_fast_lane_subscribe(handle.as_ptr(), on_message, user_data) };
+        if let Err(error) = res.ok() {
+            // The callback will not run, so release its reference here.
+            drop(unsafe { Arc::from_raw(user_data as *const Inbox) });
+            return Err(error);
+        }
+
+        Ok(Self { handle, inbox })
     }
 
     /// Signs `data` and sends it to every other node.
@@ -84,25 +115,85 @@ impl FastLane {
     }
 
     /// Waits for the next status message from another node.
-    pub fn recv(&self) -> impl Future<Output = crate::Result<FastMessage>> + '_ {
-        FastLaneRecv {
-            lane: self,
-            shared: Arc::new(Mutex::new(Shared::default())),
-            invoked: false,
+    ///
+    /// Messages are queued from the moment the lane starts, so a message that arrives while
+    /// nothing is waiting here is returned by the next call. Only the newest message per sender is
+    /// kept; waiting messages are returned in the order their senders first had one waiting.
+    ///
+    /// This method is cancel safe. If the future is dropped before it completes, for example when
+    /// another branch of `tokio::select!` wins or `tokio::time::timeout` expires, no message is
+    /// taken and the next call returns it.
+    pub async fn recv(&self) -> crate::Result<FastMessage> {
+        loop {
+            // Registered before the inbox is checked, so a message put in between still wakes it.
+            let mut notified = pin!(self.inbox.notify.notified());
+            notified.as_mut().enable();
+
+            {
+                let mut state = self.inbox.state();
+                if let Some(message) = state.take() {
+                    return Ok(message);
+                }
+                if state.closed {
+                    return Err(Error::MessageReceive);
+                }
+            }
+
+            notified.await;
         }
     }
 }
 
+/// The sender's public key in DER form, used as the inbox key.
+type SenderId = [u8; KEY_PUBLIC_DER_LENGTH];
+
+/// Messages delivered by the engine and not read yet.
 #[derive(Default)]
-struct Shared {
-    result: Option<crate::Result<FastMessage>>,
-    waker: Option<task::Waker>,
+struct Inbox {
+    state: Mutex<InboxState>,
+    notify: Notify,
 }
 
-struct FastLaneRecv<'l> {
-    lane: &'l FastLane,
-    shared: Arc<Mutex<Shared>>,
-    invoked: bool,
+/// The newest message from each sender, in the order the senders first had one waiting.
+#[derive(Default)]
+struct InboxState {
+    waiting: HashMap<SenderId, FastMessage>,
+    order: VecDeque<SenderId>,
+    /// Set when the subscription has ended.
+    closed: bool,
+}
+
+impl Inbox {
+    fn state(&self) -> MutexGuard<'_, InboxState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Adds `message`, replacing the one waiting from the same sender.
+    fn put(&self, sender: SenderId, message: FastMessage) {
+        {
+            let mut state = self.state();
+            if state.waiting.insert(sender, message).is_none() {
+                state.order.push_back(sender);
+            }
+        }
+        self.notify.notify_one();
+    }
+
+    fn close(&self) {
+        self.state().closed = true;
+        self.notify.notify_waiters();
+    }
+}
+
+impl InboxState {
+    fn take(&mut self) -> Option<FastMessage> {
+        while let Some(sender) = self.order.pop_front() {
+            if let Some(message) = self.waiting.remove(&sender) {
+                return Some(message);
+            }
+        }
+        None
+    }
 }
 
 extern "C" fn on_message(
@@ -114,58 +205,42 @@ extern "C" fn on_message(
     len: usize,
     user_data: *mut c_void,
 ) {
-    // SAFE: user_data is the Arc handed over in poll, released exactly once here
-    let shared = unsafe { Arc::from_raw(user_data as *const Mutex<Shared>) };
+    let inbox = user_data as *const Inbox;
 
-    let message = result.ok().map(|()| FastMessage {
-        // SAFE: on success the sender and payload are valid for the duration of the callback
-        sender: unsafe { *sender },
-        seq,
-        sent_ms,
-        data: if len == 0 {
-            Vec::new()
-        } else {
-            unsafe { std::slice::from_raw_parts(data, len) }.to_vec()
+    if result.ok().is_err() {
+        // The lane was freed and this is the last call: release the subscription's reference.
+        // SAFE: user_data is the reference handed over in FastLane::start, released only here
+        let inbox = unsafe { Arc::from_raw(inbox) };
+        inbox.close();
+        return;
+    }
+
+    // SAFE: the subscription's reference keeps the inbox alive until the last call
+    let inbox = unsafe { &*inbox };
+
+    // SAFE: on success the sender and payload are valid for the duration of the callback
+    let sender = unsafe { *sender };
+    let mut id = [0u8; KEY_PUBLIC_DER_LENGTH];
+    if sender.to_der(&mut id).is_err() {
+        return;
+    }
+
+    inbox.put(
+        id,
+        FastMessage {
+            sender,
+            seq,
+            sent_ms,
+            data: if len == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(data, len) }.to_vec()
+            },
         },
-    });
-
-    let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-    shared.result = Some(message);
-    if let Some(waker) = shared.waker.take() {
-        waker.wake();
-    }
+    );
 }
 
-impl Future for FastLaneRecv<'_> {
-    type Output = crate::Result<FastMessage>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> task::Poll<Self::Output> {
-        {
-            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(result) = shared.result.take() {
-                return task::Poll::Ready(result);
-            }
-            shared.waker = Some(cx.waker().clone());
-        }
-
-        if !self.invoked {
-            self.invoked = true;
-            let user_data = Arc::into_raw(self.shared.clone()) as *mut c_void;
-
-            let res =
-                unsafe { tv_fast_lane_recv(self.lane.handle.as_ptr(), on_message, user_data) };
-            if let Err(error) = res.ok() {
-                // The callback will not run, so release its reference here.
-                drop(unsafe { Arc::from_raw(user_data as *const Mutex<Shared>) });
-                return task::Poll::Ready(Err(error));
-            }
-        }
-
-        task::Poll::Pending
-    }
-}
-
-type RecvCallback = extern "C" fn(
+type SubscribeCallback = extern "C" fn(
     result: TVResult,
     sender: *const KeyPublic,
     seq: u64,
@@ -186,9 +261,9 @@ unsafe extern "C" {
 
     fn tv_fast_lane_send(lane: *const TVFastLane, data: *const u8, len: usize) -> TVResult;
 
-    fn tv_fast_lane_recv(
+    fn tv_fast_lane_subscribe(
         lane: *const TVFastLane,
-        callback: RecvCallback,
+        callback: SubscribeCallback,
         user_data: *mut c_void,
     ) -> TVResult;
 }
