@@ -40,6 +40,11 @@ pub const FAST_LANE_MAX_PAYLOAD: usize = 1200;
 type TVFastLane = c_void;
 
 /// A fast lane for this node. Dropping it stops the lane.
+///
+/// A lane does not borrow the [`Context`] it was started on. Dropping the context first ends the
+/// lane's subscription without waiting for the lane: once the waiting messages are read,
+/// [`recv`](Self::recv) returns [`Error::MessageReceive`]. The lane can still be dropped safely
+/// after that.
 pub struct FastLane {
     // Dropped first: freeing the lane ends the subscription, which then releases its reference
     // to the inbox.
@@ -123,6 +128,9 @@ impl FastLane {
     /// This method is cancel safe. If the future is dropped before it completes, for example when
     /// another branch of `tokio::select!` wins or `tokio::time::timeout` expires, no message is
     /// taken and the next call returns it.
+    ///
+    /// Returns [`Error::MessageReceive`] once the waiting messages are read if the [`Context`] has
+    /// been dropped.
     pub async fn recv(&self) -> crate::Result<FastMessage> {
         loop {
             // Registered before the inbox is checked, so a message put in between still wakes it.
