@@ -176,8 +176,8 @@ The address, public key, and capabilities must describe the creator exactly as o
 | [`Message`] | Received message — either an `Event` or a `SyncPoint` |
 | [`Event`] | A finalized event carrying consensus-ordered transactions |
 | [`Transaction`] | Allocated buffer for submitting data to the network |
-| [`KeySecret`] | Ed25519 secret key for signing (Base58/DER serializable) |
-| [`KeyPublic`] | Ed25519 public key for verification (Base58/DER serializable) |
+| [`KeySecret`] | ECDSA P-256 secret key for signing (Base58/DER serializable) |
+| [`KeyPublic`] | ECDSA P-256 public key for verification (Base58/DER serializable) |
 | [`Peers`] | Set of network participants with addresses and capabilities |
 | [`SyncPoint`] | Session management decision from the consensus layer |
 | [`base58`] | Base58 encoding/decoding utilities |
