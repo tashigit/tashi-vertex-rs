@@ -16,10 +16,12 @@
 //! their messages are dropped.
 //!
 //! Each start of a lane picks a random boot id, and the sequence number counts up from 1 within
-//! it, so a node whose clock steps back is heard as soon as its lane starts. A copy of a message
-//! from a boot the receiver has seen is dropped. A message from a boot the receiver has not seen
-//! is accepted, so a recorded message replayed to a lane that has just started can be accepted
-//! once. If a stale value matters, check [`FastMessage::sent_ms`].
+//! it, so nothing depends on the sender's clock. After a restart, the new boot is heard once the
+//! previous boot has been quiet for 3 seconds, by the receiver's monotonic clock. Replayed
+//! messages from old boots are rejected while the sender is live. A lane that has just started
+//! accepts the first valid message from each sender, which can be a recorded one, and so does a
+//! lane whose sender has been silent for 3 seconds. If a stale value matters, check
+//! [`FastMessage::sent_ms`].
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
