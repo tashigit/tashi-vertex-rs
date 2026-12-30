@@ -15,7 +15,7 @@ mod sync_point;
 mod transaction;
 
 pub use context::Context;
-pub use engine::{Engine, StateResult};
+pub use engine::{Engine, StallState, StateResult};
 pub use error::{Error, Result};
 pub use event::Event;
 pub use fast_lane::{FAST_LANE_MAX_PAYLOAD, FastLane, FastMessage};
@@ -26,4 +26,4 @@ pub use options::Options;
 pub use peers::{PeerCapabilities, Peers};
 pub use socket::Socket;
 pub use sync_point::SyncPoint;
-pub use transaction::Transaction;
+pub use transaction::{Transaction, TrySendError};
