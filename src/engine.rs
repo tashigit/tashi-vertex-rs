@@ -77,6 +77,9 @@ impl Engine {
     }
 
     /// Sends a transaction to the network.
+    ///
+    /// Does not block. When the engine's queue is full the transaction waits in memory until
+    /// there is room. Transactions sent from one engine finalize in the order they were sent.
     pub fn send_transaction(&self, transaction: Transaction) -> crate::Result<()> {
         transaction.send(self)
     }
@@ -90,6 +93,10 @@ impl Engine {
     /// stalled and the queue is full or a no-quorum transaction lifetime is set.
     /// [`Engine::send_transaction`] reports neither: it queues the transaction in memory until
     /// there is room.
+    ///
+    /// It also returns [`Error::TransactionQueueFull`](crate::Error::TransactionQueueFull) while
+    /// transactions from [`Engine::send_transaction`] are still waiting for room, so it never
+    /// overtakes them, and the two can be mixed without changing send order.
     pub fn try_send_transaction(&self, transaction: Transaction) -> Result<(), TrySendError> {
         transaction.try_send(self)
     }
